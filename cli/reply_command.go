@@ -24,12 +24,10 @@ import (
 	"strings"
 	"time"
 
-	iu "github.com/nats-io/natscli/internal/util"
-
+	"github.com/choria-io/fisk"
 	"github.com/kballard/go-shellquote"
 	"github.com/nats-io/nats.go"
-
-	"github.com/choria-io/fisk"
+	iu "github.com/nats-io/natscli/internal/util"
 )
 
 type replyCmd struct {
@@ -133,7 +131,7 @@ func (c *replyCmd) reply(_ *fisk.ParseContext) error {
 
 		msg := nats.NewMsg(m.Reply)
 		if nc.HeadersSupported() && len(c.hdrs) > 0 {
-			err = iu.ParseStringsToMsgHeader(c.hdrs, i, msg)
+			err = iu.ParseStringsToMsgHeader(c.hdrs, i, msg, nil)
 			if err != nil {
 				return
 			}

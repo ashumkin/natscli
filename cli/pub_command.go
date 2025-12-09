@@ -21,15 +21,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/choria-io/fisk"
+	"github.com/nats-io/jsm.go"
 	"github.com/nats-io/jsm.go/api"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	iu "github.com/nats-io/natscli/internal/util"
 	"github.com/synadia-io/orbit.go/jetstreamext"
-
-	"github.com/nats-io/jsm.go"
-	"github.com/nats-io/nats.go"
-
-	"github.com/choria-io/fisk"
 )
 
 type pubCmd struct {
@@ -52,6 +50,7 @@ type pubCmd struct {
 	atomic     bool
 
 	atomicPending      []*nats.Msg
+	templateScript     string
 	scheduleAfter      time.Duration
 	scheduleAfterIsSet bool
 	scheduleAt         string
@@ -76,6 +75,10 @@ Multiple messages with random strings between 10 and 100 long:
 
    nats pub test --count 10 "Message {{Count}}: {{ Random 10 100 }}"
 
+Multiple messages with the *same* random value both in subject and body:
+
+   nats pub --init-template '{{ SetVar "rnd" (Random 10 100) }}' 'test.{{ $rnd }}' --count 10 "Message {{Count}}: {{ $rnd }}"
+
 Available template functions are:
 
    Count                the message number
@@ -87,6 +90,8 @@ Available template functions are:
    UUID                 a random UUID
    Random(min, max)     random string at least min long, at most max
    RandomInt(min, max)  random integer at least min long, at most max
+   SetVar "NAME" VALUE  set VALUE to the variable NAME (so, in template we can reference it with the $NAME)
+   GetVar "NAME"        get a value of variable NAME (previously set with SetVar)
 `
 
 	pub := app.Command("publish", "Generic data publish utility").Alias("pub").Action(c.publishAction)
@@ -113,6 +118,7 @@ Available template functions are:
 	pub.Flag("send-on", "When to send data from stdin: 'eof' (default) or 'newline'").Default("eof").EnumVar(&c.sendOn, "newline", "eof")
 	pub.Flag("sleep", "When publishing multiple messages, sleep between publishes").DurationVar(&c.sleep)
 	pub.Flag("templates", "Enables template functions in the body and subject (does not affect headers)").Default("true").BoolVar(&c.templates)
+	pub.Flag("init-template", "Template expression to be used in templates (intended to use SetVar)").StringVar(&c.templateScript)
 }
 
 func init() {
@@ -203,7 +209,7 @@ func (c *pubCmd) writeAtomic(nc *nats.Conn) error {
 
 func (c *pubCmd) addToBatch(pub *iu.Publisher) error {
 	for i := 1; i <= c.cnt; i++ {
-		body, subj, bodyErr, subjErr := pub.ParseTemplates(c.body, c.subject, i)
+		body, subj, vars, bodyErr, subjErr := pub.ParseTemplates(c.body, c.subject, i)
 		if bodyErr != nil {
 			log.Printf("Could not parse body template: %s", bodyErr)
 		}
@@ -211,7 +217,7 @@ func (c *pubCmd) addToBatch(pub *iu.Publisher) error {
 			log.Printf("Could not parse subject template: %s", subjErr)
 		}
 
-		msg, err := pub.PrepareMsg(subj, c.replyTo, []byte(body), c.hdrs, i)
+		msg, err := pub.PrepareMsg(subj, c.replyTo, []byte(body), c.hdrs, i, vars)
 		if err != nil {
 			return err
 		}
@@ -290,7 +296,7 @@ func (c *pubCmd) addScheduleHeaders(msg *nats.Msg) error {
 func (c *pubCmd) doJetstream(nc *nats.Conn, pub *iu.Publisher) error {
 	for i := 1; i <= c.cnt; i++ {
 		c.pauseBetweenPublishes()
-		body, subj, bodyErr, subjErr := pub.ParseTemplates(c.body, c.subject, i)
+		body, subj, vars, bodyErr, subjErr := pub.ParseTemplates(c.body, c.subject, i)
 		if bodyErr != nil {
 			log.Printf("Could not parse body template: %s", bodyErr)
 		}
@@ -298,7 +304,7 @@ func (c *pubCmd) doJetstream(nc *nats.Conn, pub *iu.Publisher) error {
 			log.Printf("Could not parse subject template: %s", subjErr)
 		}
 
-		msg, err := pub.PrepareMsg(subj, c.replyTo, []byte(body), c.hdrs, i)
+		msg, err := pub.PrepareMsg(subj, c.replyTo, []byte(body), c.hdrs, i, vars)
 		if err != nil {
 			return err
 		}
@@ -442,7 +448,7 @@ func (c *pubCmd) publishNatsMsg(ctx context.Context, nc *nats.Conn, pub *iu.Publ
 			}
 
 			for i := 1; i <= c.cnt; i++ {
-				body, subj, bodyErr, subjErr := pub.ParseTemplates(c.body, c.subject, i)
+				body, subj, vars, bodyErr, subjErr := pub.ParseTemplates(c.body, c.subject, i)
 				if bodyErr != nil {
 					log.Printf("Could not parse body template: %s", bodyErr)
 				}
@@ -450,7 +456,7 @@ func (c *pubCmd) publishNatsMsg(ctx context.Context, nc *nats.Conn, pub *iu.Publ
 					log.Printf("Could not parse subject template: %s", subjErr)
 				}
 
-				msg, err := pub.PrepareMsg(subj, c.replyTo, []byte(body), c.hdrs, i)
+				msg, err := pub.PrepareMsg(subj, c.replyTo, []byte(body), c.hdrs, i, vars)
 				if err != nil {
 					return err
 				}
@@ -499,12 +505,13 @@ func (c *pubCmd) publishAction(_ *fisk.ParseContext) error {
 	}
 
 	pub, err := iu.NewPublisher(iu.PublisherConfig{
-		BodyIsSet:  c.bodyIsSet,
-		ForceStdin: c.forceStdin,
-		Count:      c.cnt,
-		Raw:        c.raw,
-		Templates:  c.templates,
-		Opts:       opts(),
+		BodyIsSet:      c.bodyIsSet,
+		ForceStdin:     c.forceStdin,
+		Count:          c.cnt,
+		Raw:            c.raw,
+		Templates:      c.templates,
+		TemplateScript: c.templateScript,
+		Opts:           opts(),
 	})
 	if err != nil {
 		return err
