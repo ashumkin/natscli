@@ -57,6 +57,7 @@ type reqCmd struct {
 	durations      []time.Duration
 	errorHeader    map[string]string
 	showProgress   bool
+	showErrors     bool
 }
 
 type reqItem struct {
@@ -115,6 +116,7 @@ Available template functions are:
 	req.Flag("print-stats", "Print statistics after all messages sent").Default("false").BoolVar(&c.toPrintStats)
 	req.Flag("error-by-header", "Count errors if header values present in response").StringMapVar(&c.errorHeader)
 	req.Flag("show-progress", "Show progress explicitly (when read from STDIN").BoolVar(&c.showProgress)
+	req.Flag("show-errors", "Show errors when progress is shown (when read from STDIN").BoolVar(&c.showErrors)
 }
 
 func init() {
@@ -182,6 +184,10 @@ func (c *reqCmd) doReq(ctx context.Context, nc *nats.Conn, pub *iu.Publisher, bo
 			if err != nil {
 				c.incErrCount()
 				if err == nats.ErrTimeout {
+					if !logOutput && c.showErrors {
+						log.Printf("Timed out request on %q: %q\n", subj, bdy)
+						log.Println()
+					}
 					if c.cnt == 1 {
 						return
 					}
@@ -193,8 +199,14 @@ func (c *reqCmd) doReq(ctx context.Context, nc *nats.Conn, pub *iu.Publisher, bo
 				}
 				return
 			}
+			var isError bool
 			if c.errorIfHeader() && len(m.Header) > 0 && c.ifErrorByHeader(m.Header) {
 				c.incErrCount()
+				isError = true
+				if !logOutput && c.showErrors {
+					log.Printf("Sent request on %q: %q\n", subj, bdy)
+					log.Println()
+				}
 			} else {
 				c.incSuccessCount()
 			}
@@ -207,7 +219,7 @@ func (c *reqCmd) doReq(ctx context.Context, nc *nats.Conn, pub *iu.Publisher, bo
 			switch {
 			case c.raw:
 				outPutMSGBody(m.Data, c.translate, m.Subject, "")
-			case logOutput:
+			case logOutput || (isError && c.showErrors):
 				log.Printf("Received with rtt %v", rtt)
 
 				if len(m.Header) > 0 {
@@ -220,6 +232,9 @@ func (c *reqCmd) doReq(ctx context.Context, nc *nats.Conn, pub *iu.Publisher, bo
 				}
 
 				outPutMSGBody(m.Data, c.translate, m.Subject, "")
+				if isError && c.showErrors {
+					log.Println()
+				}
 			}
 
 			rc++
