@@ -57,6 +57,7 @@ type PublisherConfig struct {
 	Opts           *options.Options
 	TemplateScript string
 	ShowProgress   bool
+	TotalCount     int64
 }
 
 func (c PublisherConfig) IsToShowProgress() bool {
@@ -93,7 +94,7 @@ func NewPublisher(cfg PublisherConfig) (*Publisher, error) {
 		var err error
 		total := int64(cfg.Count)
 		if p.UseStdin {
-			total = 0
+			total = cfg.TotalCount
 		}
 		p.progressBar, p.Tracker, err = NewProgress(cfg.Opts, &progress.Tracker{
 			Total: total,

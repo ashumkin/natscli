@@ -58,6 +58,7 @@ type reqCmd struct {
 	errorHeader    map[string]string
 	showProgress   bool
 	showErrors     bool
+	progressTotal  int64
 }
 
 type reqItem struct {
@@ -115,8 +116,9 @@ Available template functions are:
 	req.Flag("workers", "Worker count").Default("1").IntVar(&c.workerCount)
 	req.Flag("print-stats", "Print statistics after all messages sent").Default("false").BoolVar(&c.toPrintStats)
 	req.Flag("error-by-header", "Count errors if header values present in response").StringMapVar(&c.errorHeader)
-	req.Flag("show-progress", "Show progress explicitly (when read from STDIN").BoolVar(&c.showProgress)
-	req.Flag("show-errors", "Show errors when progress is shown (when read from STDIN").BoolVar(&c.showErrors)
+	req.Flag("show-progress", "Show progress explicitly (when read from STDIN)").BoolVar(&c.showProgress)
+	req.Flag("progress-total", "Total when progress is shown (when read from STDIN but we know the total count)").Int64Var(&c.progressTotal)
+	req.Flag("show-errors", "Show errors when progress is shown (when read from STDIN)").BoolVar(&c.showErrors)
 }
 
 func init() {
@@ -304,6 +306,7 @@ func (c *reqCmd) requestAction(_ *fisk.ParseContext) error {
 		TemplateScript: c.templateScript,
 		Opts:           opts(),
 		ShowProgress:   c.showProgress,
+		TotalCount:     c.progressTotal,
 	})
 	if err != nil {
 		return err
