@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -151,6 +152,8 @@ func (c *reqCmd) doReq(ctx context.Context, nc *nats.Conn, pub *iu.Publisher, bo
 
 		msg, err := pub.PrepareMsg(subj, c.replyTo, []byte(bdy), c.hdrs, i, vars)
 		if err != nil {
+			log.Printf("error preparing message: %w", err)
+
 			return
 		}
 
@@ -158,11 +161,15 @@ func (c *reqCmd) doReq(ctx context.Context, nc *nats.Conn, pub *iu.Publisher, bo
 
 		s, err := nc.SubscribeSync(msg.Reply)
 		if err != nil {
+			log.Printf("error subscribing to replies: %w", err)
+
 			return
 		}
 
 		err = nc.PublishMsg(msg)
 		if err != nil {
+			log.Printf("error publishing message: %w", err)
+
 			return
 		}
 
@@ -188,6 +195,11 @@ func (c *reqCmd) doReq(ctx context.Context, nc *nats.Conn, pub *iu.Publisher, bo
 				if err == nats.ErrTimeout {
 					if !logOutput && c.showErrors {
 						log.Printf("Timed out request on %q: %q\n", subj, bdy)
+						var headers []string
+						for k, v := range msg.Header {
+							headers = append(headers, k+"="+strings.Join(v, ","))
+						}
+						log.Printf("Headers: %q", headers)
 						log.Println()
 					}
 					if c.cnt == 1 {
